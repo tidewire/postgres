@@ -2,7 +2,7 @@
 
 [![ci](https://github.com/tidewire/postgres/actions/workflows/ci.yml/badge.svg)](https://github.com/tidewire/postgres/actions/workflows/ci.yml)
 
-PostgreSQL 17 (Alpine) with the provisioning schema of the [tidewire SIP server](https://github.com/tidewire/sip-server): users, groups, trunks, settings and the voicemail views read by [kamailio](https://github.com/tidewire/kamailio) and [media](https://github.com/tidewire/media).
+PostgreSQL 18 (Alpine) with the provisioning schema of the [tidewire SIP server](https://github.com/tidewire/sip-server): users, groups, trunks, settings and the voicemail views read by [kamailio](https://github.com/tidewire/kamailio) and [media](https://github.com/tidewire/media).
 
 Image: `ghcr.io/tidewire/postgres` with tags `latest` and `sha-<commit>`.
 

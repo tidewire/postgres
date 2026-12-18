@@ -1,6 +1,6 @@
-FROM postgres:17-alpine
+FROM postgres:18-alpine
 LABEL org.opencontainers.image.source="https://github.com/tidewire/postgres" \
-      org.opencontainers.image.description="PostgreSQL 17 with the Kamailio provisioning schema" \
+      org.opencontainers.image.description="PostgreSQL 18 with the Kamailio provisioning schema" \
       org.opencontainers.image.licenses="MIT"
 
 # schema and initial settings, executed on first start (empty data volume)

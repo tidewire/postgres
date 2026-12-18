@@ -1,6 +1,6 @@
 -- Kamailio database schema (PostgreSQL)
 -- Executed once by the postgres container on first start (empty data volume).
--- Standard tables are taken from kamailio 6.1.4 utils/kamctl/postgres/*-create.sql
+-- Standard tables are taken from kamailio 6.1.6 utils/kamctl/postgres/*-create.sql
 
 -- realm used for digest authentication, must match SIP_REALM of kamailio
 \getenv sip_realm SIP_REALM
