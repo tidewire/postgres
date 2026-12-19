@@ -31,7 +31,9 @@ CREATE TABLE subscriber (
     -- ('Unify' when the User-Agent contains Desk_Phone_IP)
     device_type VARCHAR(16) NOT NULL DEFAULT 'Generic' CHECK (device_type IN ('Generic', 'Unify')),
     -- custom: PIN of the voicemail box, asked when dialling setting voicemail_number
-    vm_pin VARCHAR(16) NOT NULL DEFAULT '0000' CHECK (vm_pin ~ '^[0-9]+$')
+    vm_pin VARCHAR(16) NOT NULL DEFAULT '0000' CHECK (vm_pin ~ '^[0-9]+$'),
+    -- custom: ids of the groups the user belongs to (groups.id), checked by trigger
+    groups INTEGER[] NOT NULL DEFAULT '{}'
 );
 
 INSERT INTO version (table_name, table_version) values ('subscriber','7');
@@ -67,16 +69,46 @@ INSERT INTO settings (key, format, value) VALUES
     ('voicemail_number', 'text', '*86'),
     ('voicemail_timeout', 'number', '20');
 
-CREATE TABLE sip_group (
+-- user groups: members are listed in subscriber.groups, trunks in group_trunk,
+-- trunk.inbound_group_id rings all members of a group
+CREATE TABLE groups (
     id SERIAL PRIMARY KEY NOT NULL,
     name VARCHAR(64) NOT NULL UNIQUE
 );
 
-CREATE TABLE user_group (
-    subscriber_id INTEGER NOT NULL REFERENCES subscriber(id) ON DELETE CASCADE,
-    group_id INTEGER NOT NULL REFERENCES sip_group(id) ON DELETE CASCADE,
-    PRIMARY KEY (subscriber_id, group_id)
-);
+-- subscriber.groups has no foreign key (not possible on array elements):
+-- the trigger drops NULLs and duplicates, sorts the ids and rejects unknown ones
+CREATE FUNCTION subscriber_groups_check() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    v_unknown INTEGER;
+BEGIN
+    NEW.groups := coalesce((SELECT array_agg(DISTINCT g ORDER BY g)
+                            FROM unnest(NEW.groups) g WHERE g IS NOT NULL), '{}');
+    SELECT g INTO v_unknown FROM unnest(NEW.groups) g
+    WHERE NOT EXISTS (SELECT 1 FROM groups WHERE id = g) LIMIT 1;
+    IF FOUND THEN
+        RAISE EXCEPTION 'unknown group id %', v_unknown;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER subscriber_groups_check BEFORE INSERT OR UPDATE OF groups ON subscriber
+FOR EACH ROW EXECUTE FUNCTION subscriber_groups_check();
+
+-- a deleted group is removed from all subscribers
+CREATE FUNCTION groups_delete() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    UPDATE subscriber SET groups = array_remove(groups, OLD.id) WHERE groups @> ARRAY[OLD.id];
+    RETURN OLD;
+END;
+$$;
+
+CREATE TRIGGER groups_delete AFTER DELETE ON groups
+FOR EACH ROW EXECUTE FUNCTION groups_delete();
+
+-- members of a group: WHERE groups @> ARRAY[<group id>]
+CREATE INDEX subscriber_groups_idx ON subscriber USING gin (groups);
 
 CREATE TABLE trunk (
     id SERIAL PRIMARY KEY NOT NULL,
@@ -105,7 +137,7 @@ CREATE TABLE trunk (
     -- incoming calls: accepted from these source networks, ring all members of
     -- inbound_group_id in parallel for ring_timeout seconds
     inbound_src CIDR[] NOT NULL DEFAULT '{}',
-    inbound_group_id INTEGER REFERENCES sip_group(id) ON DELETE SET NULL,
+    inbound_group_id INTEGER REFERENCES groups(id) ON DELETE SET NULL,
     ring_timeout INTEGER NOT NULL DEFAULT 60,
     enabled BOOLEAN NOT NULL DEFAULT true,
     CHECK (NOT register OR (auth_username IS NOT NULL AND auth_password IS NOT NULL))
@@ -115,7 +147,7 @@ CREATE TABLE trunk (
 ALTER TABLE subscriber ADD COLUMN trunk_id INTEGER REFERENCES trunk(id) ON DELETE SET NULL;
 
 CREATE TABLE group_trunk (
-    group_id INTEGER NOT NULL REFERENCES sip_group(id) ON DELETE CASCADE,
+    group_id INTEGER NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
     trunk_id INTEGER NOT NULL REFERENCES trunk(id) ON DELETE CASCADE,
     -- lowest priority wins when a user is in several groups
     priority INTEGER NOT NULL DEFAULT 0,
@@ -227,19 +259,19 @@ $$;
 -- assign a user to a group (group is created if missing): SELECT kam_user_to_group('1001', 'office');
 CREATE FUNCTION kam_user_to_group(p_username VARCHAR, p_group VARCHAR)
 RETURNS VOID LANGUAGE sql AS $$
-    INSERT INTO sip_group (name) VALUES (p_group) ON CONFLICT (name) DO NOTHING;
-    INSERT INTO user_group (subscriber_id, group_id)
-    SELECT s.id, g.id FROM subscriber s, sip_group g
-    WHERE s.username = p_username AND g.name = p_group
-    ON CONFLICT DO NOTHING;
+    INSERT INTO groups (name) VALUES (p_group) ON CONFLICT (name) DO NOTHING;
+    -- duplicates are removed by trigger subscriber_groups_check
+    UPDATE subscriber
+    SET groups = groups || (SELECT id FROM groups WHERE name = p_group)
+    WHERE username = p_username;
 $$;
 
 -- assign a trunk to a group: SELECT kam_trunk_to_group('provider-a', 'office', 0);
 CREATE FUNCTION kam_trunk_to_group(p_trunk VARCHAR, p_group VARCHAR, p_priority INTEGER DEFAULT 0)
 RETURNS VOID LANGUAGE sql AS $$
-    INSERT INTO sip_group (name) VALUES (p_group) ON CONFLICT (name) DO NOTHING;
+    INSERT INTO groups (name) VALUES (p_group) ON CONFLICT (name) DO NOTHING;
     INSERT INTO group_trunk (group_id, trunk_id, priority)
-    SELECT g.id, t.id, p_priority FROM sip_group g, trunk t
+    SELECT g.id, t.id, p_priority FROM groups g, trunk t
     WHERE g.name = p_group AND t.name = p_trunk
     ON CONFLICT (group_id, trunk_id) DO UPDATE SET priority = EXCLUDED.priority;
 $$;
@@ -249,9 +281,9 @@ $$;
 CREATE FUNCTION kam_trunk_inbound(p_trunk VARCHAR, p_group VARCHAR, p_src CIDR[])
 RETURNS VOID LANGUAGE plpgsql AS $$
 BEGIN
-    INSERT INTO sip_group (name) VALUES (p_group) ON CONFLICT (name) DO NOTHING;
+    INSERT INTO groups (name) VALUES (p_group) ON CONFLICT (name) DO NOTHING;
     UPDATE trunk
-    SET inbound_group_id = (SELECT id FROM sip_group WHERE name = p_group),
+    SET inbound_group_id = (SELECT id FROM groups WHERE name = p_group),
         inbound_src = p_src
     WHERE name = p_trunk;
     IF NOT FOUND THEN
