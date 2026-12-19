@@ -25,12 +25,12 @@ CREATE TABLE subscriber (
     password VARCHAR(64) DEFAULT '' NOT NULL,
     -- custom: phone number of the user (sent as P-Asserted-Identity on trunks)
     number VARCHAR(64) DEFAULT '' NOT NULL,
-    -- custom: max. parallel registrations of the user, NULL = settings.max_contacts
+    -- custom: max. parallel registrations of the user, NULL = setting max_contacts
     max_contacts INTEGER CHECK (max_contacts >= 1),
     -- custom: device type of the last registration, set by kamailio
     -- ('Unify' when the User-Agent contains Desk_Phone_IP)
     device_type VARCHAR(16) NOT NULL DEFAULT 'Generic' CHECK (device_type IN ('Generic', 'Unify')),
-    -- custom: PIN of the voicemail box, asked when dialling settings.voicemail_number
+    -- custom: PIN of the voicemail box, asked when dialling setting voicemail_number
     vm_pin VARCHAR(16) NOT NULL DEFAULT '0000' CHECK (vm_pin ~ '^[0-9]+$')
 );
 
@@ -38,23 +38,34 @@ INSERT INTO version (table_name, table_version) values ('subscriber','7');
 
 -- ----- custom tables: groups and trunks -----
 
+-- system settings, one row per setting. format describes value:
+--   text, number (integer), boolean (true/false), pem (PEM text),
+--   base64 (binary data, base64 encoded), pkcs12 (base64 of a DER PKCS#12, empty password)
+-- keys:
+--   realm              digest realm (copied from SIP_REALM), CN of the generated TLS certificate
+--   lan_contact        contact address (host:port) for registrations at LAN trunks
+--   max_contacts       max. parallel registrations per user (1 = last registration wins),
+--                      overridden by subscriber.max_contacts
+--   voicemail_number   number every user dials to reach the own voicemail box (service media)
+--   voicemail_timeout  ring time in seconds of internal calls before they go to voicemail
+--   tls_certificate    TLS certificate and private key of kamailio, created by admin
+--                      (self-signed) when missing, a change needs a kamailio restart
 CREATE TABLE settings (
-    id INTEGER PRIMARY KEY DEFAULT 1 CHECK (id = 1),
-    realm VARCHAR(64) NOT NULL,
-    -- contact address (host:port) for registrations at LAN trunks
-    lan_contact VARCHAR(255) NOT NULL DEFAULT '',
-    -- max. parallel registrations per user (1 = last registration wins),
-    -- overridden by subscriber.max_contacts
-    max_contacts INTEGER NOT NULL DEFAULT 1 CHECK (max_contacts >= 1),
-    -- number every user dials to reach the own voicemail box (service media)
-    voicemail_number VARCHAR(32) NOT NULL DEFAULT '*86',
-    -- ring time in seconds of internal calls before they go to voicemail
-    voicemail_timeout INTEGER NOT NULL DEFAULT 20 CHECK (voicemail_timeout > 0)
+    id SERIAL PRIMARY KEY NOT NULL,
+    key VARCHAR(64) NOT NULL UNIQUE,
+    format VARCHAR(16) NOT NULL DEFAULT 'text'
+        CHECK (format IN ('text', 'number', 'boolean', 'pem', 'base64', 'pkcs12')),
+    value TEXT NOT NULL DEFAULT '',
+    CHECK (format <> 'number' OR value ~ '^-?[0-9]+$'),
+    CHECK (format <> 'boolean' OR value IN ('true', 'false'))
 );
 
-INSERT INTO settings (realm, lan_contact) VALUES (
-    coalesce(nullif(:'sip_realm', ''), 'kamailio'),
-    CASE WHEN :'public_ip' = '' THEN '' ELSE :'public_ip' || ':5060' END);
+INSERT INTO settings (key, format, value) VALUES
+    ('realm', 'text', coalesce(nullif(:'sip_realm', ''), 'kamailio')),
+    ('lan_contact', 'text', CASE WHEN :'public_ip' = '' THEN '' ELSE :'public_ip' || ':5060' END),
+    ('max_contacts', 'number', '1'),
+    ('voicemail_number', 'text', '*86'),
+    ('voicemail_timeout', 'number', '20');
 
 CREATE TABLE sip_group (
     id SERIAL PRIMARY KEY NOT NULL,
@@ -130,7 +141,7 @@ SELECT
     0 AS flags,
     0 AS reg_delay,
     -- '' = reg_contact_addr (EXTERNAL_IP), LAN trunks register with the LAN address
-    (CASE WHEN lan THEN (SELECT lan_contact FROM settings) ELSE '' END)::VARCHAR(255) AS contact_addr,
+    (CASE WHEN lan THEN (SELECT value FROM settings WHERE key = 'lan_contact') ELSE '' END)::VARCHAR(255) AS contact_addr,
     ''::VARCHAR(128) AS socket
 FROM trunk
 WHERE register AND enabled;

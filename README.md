@@ -10,7 +10,7 @@ Image: `ghcr.io/tidewire/postgres` with tags `latest` and `sha-<commit>`.
 * `init/` copied to `/docker-entrypoint-initdb.d/`, loaded when the data volume is created for the first time
 * `migrations/` updates for existing databases, apply them in order:
 
-  `docker compose exec -T postgres psql -U kamailio kamailio < migrations/009-media.sql`
+  `docker compose exec -T postgres psql -U kamailio kamailio < migrations/009-media.sql` (variables a migration needs are in its header)
 * `examples/example-data.sql` users and all trunk types
 
 ## Environment
@@ -18,8 +18,8 @@ Image: `ghcr.io/tidewire/postgres` with tags `latest` and `sha-<commit>`.
 |---|---|
 | `POSTGRES_DB`, `POSTGRES_USER` | `kamailio` |
 | `POSTGRES_PASSWORD` | password of the user `kamailio` |
-| `SIP_REALM` | digest realm, copied into table `settings` on first start |
-| `PUBLIC_IP` | copied into table `settings` on first start |
+| `SIP_REALM` | digest realm, stored as setting `realm` on first start |
+| `PUBLIC_IP` | stored as setting `lan_contact` (`<PUBLIC_IP>:5060`) on first start |
 
 Users, trunks and the SQL helper functions (`kam_add_user`, `kam_user_trunk`, ...) are described in the [sip-server README](https://github.com/tidewire/sip-server#users-groups-and-trunks).
 
