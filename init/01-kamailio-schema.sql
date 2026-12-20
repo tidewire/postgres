@@ -77,8 +77,11 @@ CREATE TABLE groups (
 );
 
 -- subscriber.groups has no foreign key (not possible on array elements):
--- the trigger drops NULLs and duplicates, sorts the ids and rejects unknown ones
-CREATE FUNCTION subscriber_groups_check() RETURNS trigger LANGUAGE plpgsql AS $$
+-- the trigger drops NULLs and duplicates, sorts the ids and rejects unknown ones.
+-- The trigger functions pin search_path: pg_dump output runs with an empty
+-- search_path, a restore of subscriber would not find table groups otherwise.
+CREATE FUNCTION subscriber_groups_check() RETURNS trigger LANGUAGE plpgsql
+SET search_path = public AS $$
 DECLARE
     v_unknown INTEGER;
 BEGIN
@@ -97,7 +100,8 @@ CREATE TRIGGER subscriber_groups_check BEFORE INSERT OR UPDATE OF groups ON subs
 FOR EACH ROW EXECUTE FUNCTION subscriber_groups_check();
 
 -- a deleted group is removed from all subscribers
-CREATE FUNCTION groups_delete() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE FUNCTION groups_delete() RETURNS trigger LANGUAGE plpgsql
+SET search_path = public AS $$
 BEGIN
     UPDATE subscriber SET groups = array_remove(groups, OLD.id) WHERE groups @> ARRAY[OLD.id];
     RETURN OLD;
