@@ -33,7 +33,12 @@ CREATE TABLE subscriber (
     -- custom: PIN of the voicemail box, asked when dialling setting voicemail_number
     vm_pin VARCHAR(16) NOT NULL DEFAULT '0000' CHECK (vm_pin ~ '^[0-9]+$'),
     -- custom: ids of the groups the user belongs to (groups.id), checked by trigger
-    groups INTEGER[] NOT NULL DEFAULT '{}'
+    groups INTEGER[] NOT NULL DEFAULT '{}',
+    -- custom, set by kamailio (unix time, NULL = never): last successful REGISTER
+    -- of any device, and when the last of its registrations expires
+    -- (updated on unregistration, NULL when no registration is left)
+    reg_last BIGINT,
+    reg_expires BIGINT
 );
 
 INSERT INTO version (table_name, table_version) values ('subscriber','7');
@@ -143,6 +148,10 @@ CREATE TABLE trunk (
     inbound_src CIDR[] NOT NULL DEFAULT '{}',
     ring_timeout INTEGER NOT NULL DEFAULT 60,
     enabled BOOLEAN NOT NULL DEFAULT true,
+    -- set by admin from kamailio's uac.reg_dump (unix time, NULL = never):
+    -- last successful registration at the provider and when it expires
+    reg_last BIGINT,
+    reg_expires BIGINT,
     CHECK (NOT register OR (auth_username IS NOT NULL AND auth_password IS NOT NULL))
 );
 
