@@ -17,11 +17,12 @@ VALUES ('provider-ip', 'pstn.provider-c.example', '4930222222', false, 1, '+49')
 SELECT kam_add_user('1001', '+4930111111', 'user-secret');
 SELECT kam_add_user('1002', '+4930111112', 'user-secret');
 
--- dedicated trunk per user (used first for outgoing calls)
+-- trunk of each user for outgoing calls
 SELECT kam_user_trunk('1001', 'provider-reg');
 SELECT kam_user_trunk('1002', 'provider-digest');
 
--- optional: group trunks, only used for users without a dedicated trunk
+-- incoming calls: accepted from the provider network, ring all members of group 'office'
+SELECT kam_trunk_inbound('provider-ip', '{198.51.100.0/24}');
+SELECT kam_group_trunk('office', 'provider-ip');
 SELECT kam_user_to_group('1001', 'office');
 SELECT kam_user_to_group('1002', 'office');
-SELECT kam_trunk_to_group('provider-ip', 'office', 0);

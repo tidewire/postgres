@@ -69,8 +69,8 @@ INSERT INTO settings (key, format, value) VALUES
     ('voicemail_number', 'text', '*86'),
     ('voicemail_timeout', 'number', '20');
 
--- user groups: members are listed in subscriber.groups, trunks in group_trunk,
--- trunk.inbound_group_id rings all members of a group
+-- user groups: members are listed in subscriber.groups, incoming calls of
+-- groups.trunk_id (added after table trunk) ring all members of the group
 CREATE TABLE groups (
     id SERIAL PRIMARY KEY NOT NULL,
     name VARCHAR(64) NOT NULL UNIQUE
@@ -135,24 +135,20 @@ CREATE TABLE trunk (
     -- trunk is on the LAN: use the LAN address of kamailio instead of EXTERNAL_IP
     lan BOOLEAN NOT NULL DEFAULT false,
     -- incoming calls: accepted from these source networks, ring all members of
-    -- inbound_group_id in parallel for ring_timeout seconds
+    -- the groups with groups.trunk_id = id in parallel for ring_timeout seconds
     inbound_src CIDR[] NOT NULL DEFAULT '{}',
-    inbound_group_id INTEGER REFERENCES groups(id) ON DELETE SET NULL,
     ring_timeout INTEGER NOT NULL DEFAULT 60,
     enabled BOOLEAN NOT NULL DEFAULT true,
     CHECK (NOT register OR (auth_username IS NOT NULL AND auth_password IS NOT NULL))
 );
 
--- dedicated trunk of a user for outgoing calls (takes precedence over group trunks)
+-- the trunk of a user for outgoing calls (no trunk = no outgoing calls)
 ALTER TABLE subscriber ADD COLUMN trunk_id INTEGER REFERENCES trunk(id) ON DELETE SET NULL;
 
-CREATE TABLE group_trunk (
-    group_id INTEGER NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
-    trunk_id INTEGER NOT NULL REFERENCES trunk(id) ON DELETE CASCADE,
-    -- lowest priority wins when a user is in several groups
-    priority INTEGER NOT NULL DEFAULT 0,
-    PRIMARY KEY (group_id, trunk_id)
-);
+-- incoming calls of this trunk ring all members of the group; several groups may
+-- share a trunk, then the members of all of them ring
+ALTER TABLE groups ADD COLUMN trunk_id INTEGER REFERENCES trunk(id) ON DELETE SET NULL;
+CREATE INDEX groups_trunk_id_idx ON groups (trunk_id);
 
 -- uac module reads trunk registrations from this view (reload: kamcmd uac.reg_reload)
 CREATE VIEW uacreg AS
@@ -266,25 +262,29 @@ RETURNS VOID LANGUAGE sql AS $$
     WHERE username = p_username;
 $$;
 
--- assign a trunk to a group: SELECT kam_trunk_to_group('provider-a', 'office', 0);
-CREATE FUNCTION kam_trunk_to_group(p_trunk VARCHAR, p_group VARCHAR, p_priority INTEGER DEFAULT 0)
-RETURNS VOID LANGUAGE sql AS $$
-    INSERT INTO groups (name) VALUES (p_group) ON CONFLICT (name) DO NOTHING;
-    INSERT INTO group_trunk (group_id, trunk_id, priority)
-    SELECT g.id, t.id, p_priority FROM groups g, trunk t
-    WHERE g.name = p_group AND t.name = p_trunk
-    ON CONFLICT (group_id, trunk_id) DO UPDATE SET priority = EXCLUDED.priority;
-$$;
-
--- incoming calls of a trunk ring all members of a group (group is created if missing):
--- SELECT kam_trunk_inbound('provider-a', 'office', '{192.168.0.1/32}');
-CREATE FUNCTION kam_trunk_inbound(p_trunk VARCHAR, p_group VARCHAR, p_src CIDR[])
+-- incoming calls of a trunk ring all members of the group (group is created if missing):
+-- SELECT kam_group_trunk('office', 'provider-a');
+-- NULL as trunk removes the assignment
+CREATE FUNCTION kam_group_trunk(p_group VARCHAR, p_trunk VARCHAR)
 RETURNS VOID LANGUAGE plpgsql AS $$
 BEGIN
+    IF p_trunk IS NOT NULL AND NOT EXISTS (SELECT 1 FROM trunk WHERE name = p_trunk) THEN
+        RAISE EXCEPTION 'unknown trunk %', p_trunk;
+    END IF;
     INSERT INTO groups (name) VALUES (p_group) ON CONFLICT (name) DO NOTHING;
+    UPDATE groups
+    SET trunk_id = (SELECT id FROM trunk WHERE name = p_trunk)
+    WHERE name = p_group;
+END;
+$$;
+
+-- source networks from which incoming calls of a trunk are accepted:
+-- SELECT kam_trunk_inbound('provider-a', '{192.168.0.1/32}');
+CREATE FUNCTION kam_trunk_inbound(p_trunk VARCHAR, p_src CIDR[])
+RETURNS VOID LANGUAGE plpgsql AS $$
+BEGIN
     UPDATE trunk
-    SET inbound_group_id = (SELECT id FROM groups WHERE name = p_group),
-        inbound_src = p_src
+    SET inbound_src = p_src
     WHERE name = p_trunk;
     IF NOT FOUND THEN
         RAISE EXCEPTION 'unknown trunk %', p_trunk;
