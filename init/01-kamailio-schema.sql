@@ -18,7 +18,7 @@ CREATE TABLE version (
 
 INSERT INTO version (table_name, table_version) values ('version','1');
 
-CREATE TABLE subscriber (
+CREATE TABLE subscribers (
     id SERIAL PRIMARY KEY NOT NULL,
     -- simplified: no domain (use_domain 0), plain text password (calculate_ha1 1)
     username VARCHAR(64) NOT NULL UNIQUE,
@@ -41,7 +41,7 @@ CREATE TABLE subscriber (
     reg_expires BIGINT
 );
 
-INSERT INTO version (table_name, table_version) values ('subscriber','7');
+INSERT INTO version (table_name, table_version) values ('subscribers','7');
 
 -- ----- custom tables: groups and trunks -----
 
@@ -52,7 +52,7 @@ INSERT INTO version (table_name, table_version) values ('subscriber','7');
 --   realm              digest realm (copied from SIP_REALM), CN of the generated TLS certificate
 --   lan_contact        contact address (host:port) for registrations at LAN trunks
 --   max_contacts       max. parallel registrations per user (1 = last registration wins),
---                      overridden by subscriber.max_contacts
+--                      overridden by subscribers.max_contacts
 --   voicemail_number   number every user dials to reach the own voicemail box (service media)
 --   voicemail_timeout  ring time in seconds of internal calls before they go to voicemail
 --   tls_certificate    TLS certificate and private key of kamailio, created by admin
@@ -74,18 +74,18 @@ INSERT INTO settings (key, format, value) VALUES
     ('voicemail_number', 'text', '*86'),
     ('voicemail_timeout', 'number', '20');
 
--- user groups: members are listed in subscriber.groups, incoming calls of
--- groups.trunk_id (added after table trunk) ring all members of the group
+-- user groups: members are listed in subscribers.groups, incoming calls of
+-- groups.trunk_id (added after table trunks) ring all members of the group
 CREATE TABLE groups (
     id SERIAL PRIMARY KEY NOT NULL,
     name VARCHAR(64) NOT NULL UNIQUE
 );
 
--- subscriber.groups has no foreign key (not possible on array elements):
+-- subscribers.groups has no foreign key (not possible on array elements):
 -- the trigger drops NULLs and duplicates, sorts the ids and rejects unknown ones.
 -- The trigger functions pin search_path: pg_dump output runs with an empty
--- search_path, a restore of subscriber would not find table groups otherwise.
-CREATE FUNCTION subscriber_groups_check() RETURNS trigger LANGUAGE plpgsql
+-- search_path, a restore of subscribers would not find table groups otherwise.
+CREATE FUNCTION subscribers_groups_check() RETURNS trigger LANGUAGE plpgsql
 SET search_path = public AS $$
 DECLARE
     v_unknown INTEGER;
@@ -101,14 +101,14 @@ BEGIN
 END;
 $$;
 
-CREATE TRIGGER subscriber_groups_check BEFORE INSERT OR UPDATE OF groups ON subscriber
-FOR EACH ROW EXECUTE FUNCTION subscriber_groups_check();
+CREATE TRIGGER subscribers_groups_check BEFORE INSERT OR UPDATE OF groups ON subscribers
+FOR EACH ROW EXECUTE FUNCTION subscribers_groups_check();
 
 -- a deleted group is removed from all subscribers
 CREATE FUNCTION groups_delete() RETURNS trigger LANGUAGE plpgsql
 SET search_path = public AS $$
 BEGIN
-    UPDATE subscriber SET groups = array_remove(groups, OLD.id) WHERE groups @> ARRAY[OLD.id];
+    UPDATE subscribers SET groups = array_remove(groups, OLD.id) WHERE groups @> ARRAY[OLD.id];
     RETURN OLD;
 END;
 $$;
@@ -117,9 +117,9 @@ CREATE TRIGGER groups_delete AFTER DELETE ON groups
 FOR EACH ROW EXECUTE FUNCTION groups_delete();
 
 -- members of a group: WHERE groups @> ARRAY[<group id>]
-CREATE INDEX subscriber_groups_idx ON subscriber USING gin (groups);
+CREATE INDEX subscribers_groups_idx ON subscribers USING gin (groups);
 
-CREATE TABLE trunk (
+CREATE TABLE trunks (
     id SERIAL PRIMARY KEY NOT NULL,
     name VARCHAR(64) NOT NULL UNIQUE,
     -- SIP domain of the provider, used in Request-URI, From and PAI
@@ -156,11 +156,11 @@ CREATE TABLE trunk (
 );
 
 -- the trunk of a user for outgoing calls (no trunk = no outgoing calls)
-ALTER TABLE subscriber ADD COLUMN trunk_id INTEGER REFERENCES trunk(id) ON DELETE SET NULL;
+ALTER TABLE subscribers ADD COLUMN trunk_id INTEGER REFERENCES trunks(id) ON DELETE SET NULL;
 
 -- incoming calls of this trunk ring all members of the group; several groups may
 -- share a trunk, then the members of all of them ring
-ALTER TABLE groups ADD COLUMN trunk_id INTEGER REFERENCES trunk(id) ON DELETE SET NULL;
+ALTER TABLE groups ADD COLUMN trunk_id INTEGER REFERENCES trunks(id) ON DELETE SET NULL;
 CREATE INDEX groups_trunk_id_idx ON groups (trunk_id);
 
 -- uac module reads trunk registrations from this view (reload: kamcmd uac.reg_reload)
@@ -184,7 +184,7 @@ SELECT
     -- '' = reg_contact_addr (EXTERNAL_IP), LAN trunks register with the LAN address
     (CASE WHEN lan THEN (SELECT value FROM settings WHERE key = 'lan_contact') ELSE '' END)::VARCHAR(255) AS contact_addr,
     ''::VARCHAR(128) AS socket
-FROM trunk
+FROM trunks
 WHERE register AND enabled;
 
 INSERT INTO version (table_name, table_version) values ('uacreg','5');
@@ -192,7 +192,7 @@ INSERT INTO version (table_name, table_version) values ('uacreg','5');
 -- ----- media server (asterisk, service media) -----
 -- Read by asterisk through res_config_pgsql (realtime), every user has a voicemail box.
 
--- voicemail boxes (app_voicemail realtime), PIN = subscriber.vm_pin
+-- voicemail boxes (app_voicemail realtime), PIN = subscribers.vm_pin
 CREATE OR REPLACE VIEW vm_mailbox AS
 SELECT
     id AS uniqueid,
@@ -200,12 +200,12 @@ SELECT
     username::VARCHAR(80) AS mailbox,
     vm_pin::VARCHAR(80) AS password,
     number::VARCHAR(80) AS fullname
-FROM subscriber;
+FROM subscribers;
 
 -- PIN changed in the voicemail menu
 CREATE OR REPLACE FUNCTION vm_mailbox_update() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-    UPDATE subscriber SET vm_pin = NEW.password WHERE id = OLD.uniqueid;
+    UPDATE subscribers SET vm_pin = NEW.password WHERE id = OLD.uniqueid;
     RETURN NEW;
 END;
 $$;
@@ -226,7 +226,7 @@ SELECT
     'all'::VARCHAR(200) AS disallow,
     'alaw,ulaw'::VARCHAR(200) AS allow,
     (username || '@default')::VARCHAR(40) AS mailboxes
-FROM subscriber;
+FROM subscribers;
 
 CREATE OR REPLACE VIEW ps_aors AS
 SELECT
@@ -234,14 +234,14 @@ SELECT
     ('sip:' || username || '@127.0.0.1:5060')::VARCHAR(255) AS contact,
     1 AS max_contacts,
     (username || '@default')::VARCHAR(80) AS mailboxes
-FROM subscriber;
+FROM subscribers;
 
 -- ----- provisioning helpers -----
 
 -- add or update a user: SELECT kam_add_user('1001', '+4930123456', 'secret');
 CREATE FUNCTION kam_add_user(p_username VARCHAR, p_number VARCHAR, p_password VARCHAR)
 RETURNS INTEGER LANGUAGE sql AS $$
-    INSERT INTO subscriber (username, number, password)
+    INSERT INTO subscribers (username, number, password)
     VALUES (p_username, p_number, p_password)
     ON CONFLICT (username) DO UPDATE
         SET number = EXCLUDED.number, password = EXCLUDED.password
@@ -253,13 +253,13 @@ $$;
 CREATE FUNCTION kam_user_trunk(p_username VARCHAR, p_trunk VARCHAR)
 RETURNS VOID LANGUAGE plpgsql AS $$
 BEGIN
-    UPDATE subscriber
-    SET trunk_id = (SELECT id FROM trunk WHERE name = p_trunk)
+    UPDATE subscribers
+    SET trunk_id = (SELECT id FROM trunks WHERE name = p_trunk)
     WHERE username = p_username;
     IF NOT FOUND THEN
         RAISE EXCEPTION 'unknown user %', p_username;
     END IF;
-    IF p_trunk IS NOT NULL AND NOT EXISTS (SELECT 1 FROM trunk WHERE name = p_trunk) THEN
+    IF p_trunk IS NOT NULL AND NOT EXISTS (SELECT 1 FROM trunks WHERE name = p_trunk) THEN
         RAISE EXCEPTION 'unknown trunk %', p_trunk;
     END IF;
 END;
@@ -269,8 +269,8 @@ $$;
 CREATE FUNCTION kam_user_to_group(p_username VARCHAR, p_group VARCHAR)
 RETURNS VOID LANGUAGE sql AS $$
     INSERT INTO groups (name) VALUES (p_group) ON CONFLICT (name) DO NOTHING;
-    -- duplicates are removed by trigger subscriber_groups_check
-    UPDATE subscriber
+    -- duplicates are removed by trigger subscribers_groups_check
+    UPDATE subscribers
     SET groups = groups || (SELECT id FROM groups WHERE name = p_group)
     WHERE username = p_username;
 $$;
@@ -281,12 +281,12 @@ $$;
 CREATE FUNCTION kam_group_trunk(p_group VARCHAR, p_trunk VARCHAR)
 RETURNS VOID LANGUAGE plpgsql AS $$
 BEGIN
-    IF p_trunk IS NOT NULL AND NOT EXISTS (SELECT 1 FROM trunk WHERE name = p_trunk) THEN
+    IF p_trunk IS NOT NULL AND NOT EXISTS (SELECT 1 FROM trunks WHERE name = p_trunk) THEN
         RAISE EXCEPTION 'unknown trunk %', p_trunk;
     END IF;
     INSERT INTO groups (name) VALUES (p_group) ON CONFLICT (name) DO NOTHING;
     UPDATE groups
-    SET trunk_id = (SELECT id FROM trunk WHERE name = p_trunk)
+    SET trunk_id = (SELECT id FROM trunks WHERE name = p_trunk)
     WHERE name = p_group;
 END;
 $$;
@@ -296,7 +296,7 @@ $$;
 CREATE FUNCTION kam_trunk_inbound(p_trunk VARCHAR, p_src CIDR[])
 RETURNS VOID LANGUAGE plpgsql AS $$
 BEGIN
-    UPDATE trunk
+    UPDATE trunks
     SET inbound_src = p_src
     WHERE name = p_trunk;
     IF NOT FOUND THEN
