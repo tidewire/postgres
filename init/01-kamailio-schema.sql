@@ -38,7 +38,18 @@ CREATE TABLE subscribers (
     -- of any device, and when the last of its registrations expires
     -- (updated on unregistration, NULL when no registration is left)
     reg_last BIGINT,
-    reg_expires BIGINT
+    reg_expires BIGINT,
+    -- custom: keepalive towards every registered device of the user, sent by
+    -- kamailio every keepalive_interval seconds (applied at the next REGISTER):
+    --   auto     SIP OPTIONS on UDP, TCP keepalive (SO_KEEPALIVE) on TCP/TLS
+    --   options  SIP OPTIONS on every transport
+    --   crlf     double-CRLF ping (RFC 5626) on TCP/TLS, SIP OPTIONS on UDP
+    --   off      none (TCP keepalive switched off on the connection)
+    -- 3 unanswered OPTIONS or a lost TCP/TLS connection unregister the device
+    keepalive_mode VARCHAR(8) NOT NULL DEFAULT 'auto'
+        CHECK (keepalive_mode IN ('auto', 'options', 'crlf', 'off')),
+    keepalive_interval INTEGER NOT NULL DEFAULT 60
+        CHECK (keepalive_interval BETWEEN 10 AND 3600)
 );
 
 INSERT INTO version (table_name, table_version) values ('subscribers','7');
@@ -152,6 +163,19 @@ CREATE TABLE trunks (
     -- last successful registration at the provider and when it expires
     reg_last BIGINT,
     reg_expires BIGINT,
+    -- keepalive towards the provider (outbound proxy, else domain), modes as
+    -- subscribers.keepalive_mode; read by kamailio from view keepalive_trunks
+    -- (reload: kamcmd htable.reload katrunk, admin does it after a save)
+    keepalive_mode VARCHAR(8) NOT NULL DEFAULT 'auto'
+        CHECK (keepalive_mode IN ('auto', 'options', 'crlf', 'off')),
+    keepalive_interval INTEGER NOT NULL DEFAULT 60
+        CHECK (keepalive_interval BETWEEN 10 AND 3600),
+    -- set by kamailio when the state changes: false after 3 unanswered
+    -- keepalives (outgoing calls get the announcement "unreachable" at once),
+    -- true after the next reply, NULL = unknown (kamailio started) or off.
+    -- keepalive_changed: unix time of the last change
+    keepalive_up BOOLEAN,
+    keepalive_changed BIGINT,
     CHECK (NOT register OR (auth_username IS NOT NULL AND auth_password IS NOT NULL))
 );
 
@@ -188,6 +212,20 @@ FROM trunks
 WHERE register AND enabled;
 
 INSERT INTO version (table_name, table_version) values ('uacreg','5');
+
+-- htable katrunk of kamailio (keepalives of the trunks) is loaded from this view,
+-- key = trunk id, value = interval|mode|lan|request uri|destination|from user|name
+CREATE VIEW keepalive_trunks AS
+SELECT
+    id::text::VARCHAR(64) AS key_name,
+    0 AS key_type,
+    0 AS value_type,
+    (keepalive_interval || '|' || keepalive_mode || '|' || (CASE WHEN lan THEN 1 ELSE 0 END)
+        || '|sip:' || domain || '|' || coalesce(proxy, 'sip:' || domain)
+        || '|' || coalesce(from_user, auth_username, 'keepalive') || '|' || name)::VARCHAR(512) AS key_value,
+    0 AS expires
+FROM trunks
+WHERE enabled AND keepalive_mode <> 'off';
 
 -- ----- media server (asterisk, service media) -----
 -- Read by asterisk through res_config_pgsql (realtime), every user has a voicemail box.
