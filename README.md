@@ -23,5 +23,8 @@ Image: `ghcr.io/tidewire/postgres` with tags `latest` and `sha-<commit>`.
 
 Users, trunks and the SQL helper functions (`kam_add_user`, `kam_user_trunk`, ...) are described in the [sip-server README](https://github.com/tidewire/sip-server#users-groups-and-trunks).
 
+## Health
+`HEALTHCHECK`: `pg_isready` for `POSTGRES_USER` / `POSTGRES_DB`. The server runs with `log_checkpoints=off` (no log lines every 5 minutes).
+
 ## Build
 `docker build -t ghcr.io/tidewire/postgres .`
