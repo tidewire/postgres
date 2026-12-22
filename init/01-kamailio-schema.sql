@@ -68,6 +68,9 @@ INSERT INTO version (table_name, table_version) values ('subscribers','7');
 --   voicemail_timeout  ring time in seconds of internal calls before they go to voicemail
 --   tls_certificate    TLS certificate and private key of kamailio, created by admin
 --                      (self-signed) when missing, a change needs a kamailio restart
+--   tls_pqc            post-quantum (hybrid ML-KEM) key exchange of SIP over TLS: off, prefer
+--                      or require, a change needs a kamailio restart
+--   dtls_pqc           the same for DTLS-SRTP of rtpengine and media, used by the next call
 CREATE TABLE settings (
     id SERIAL PRIMARY KEY NOT NULL,
     key VARCHAR(64) NOT NULL UNIQUE,
@@ -83,7 +86,9 @@ INSERT INTO settings (key, format, value) VALUES
     ('lan_contact', 'text', CASE WHEN :'public_ip' = '' THEN '' ELSE :'public_ip' || ':5060' END),
     ('max_contacts', 'number', '1'),
     ('voicemail_number', 'text', '*86'),
-    ('voicemail_timeout', 'number', '20');
+    ('voicemail_timeout', 'number', '20'),
+    ('tls_pqc', 'text', 'prefer'),
+    ('dtls_pqc', 'text', 'prefer');
 
 -- user groups: members are listed in subscribers.groups, incoming calls of
 -- groups.trunk_id (added after table trunks) ring all members of the group
