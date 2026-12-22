@@ -154,6 +154,9 @@ CREATE TABLE trunks (
     send_pai BOOLEAN NOT NULL DEFAULT true,
     -- trunk is on the LAN: use the LAN address of kamailio instead of EXTERNAL_IP
     lan BOOLEAN NOT NULL DEFAULT false,
+    -- false: the trunk always gets plain RTP/AVP, rtpengine does SRTP towards
+    -- the phone; true: the SRTP offer of the phone is passed on to the trunk
+    srtp BOOLEAN NOT NULL DEFAULT false,
     -- incoming calls: accepted from these source networks, ring all members of
     -- the groups with groups.trunk_id = id in parallel for ring_timeout seconds
     inbound_src CIDR[] NOT NULL DEFAULT '{}',
